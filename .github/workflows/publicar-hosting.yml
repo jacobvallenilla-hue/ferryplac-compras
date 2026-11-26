@@ -63,8 +63,8 @@ jobs:
         run: |
           set -euo pipefail
           B="https://${{ inputs.sitio }}.web.app"
-          curl --fail --silent --show-error --location "$B/" | grep -q 'Compras inteligentes'
-          curl --fail --silent --show-error --location "$B/app.html" | grep -q 'FP:DATOS:modelo'
-          curl --fail --silent --show-error --location "$B/nube-firebase.mjs" | grep -q 'ferryplac-a7a18'
+          curl --fail -sL "$B/" -o "$RUNNER_TEMP/pag.txt" && grep -q 'Compras inteligentes' "$RUNNER_TEMP/pag.txt"
+          curl --fail -sL "$B/app.html" -o "$RUNNER_TEMP/pag.txt" && grep -q 'FP:DATOS:modelo' "$RUNNER_TEMP/pag.txt"
+          curl --fail -sL "$B/nube-firebase.mjs" -o "$RUNNER_TEMP/pag.txt" && grep -q 'ferryplac-a7a18' "$RUNNER_TEMP/pag.txt"
           echo "Publicado en $B"
           echo "### Página publicada: $B" >> "$GITHUB_STEP_SUMMARY"
