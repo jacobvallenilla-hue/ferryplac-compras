@@ -1,0 +1,70 @@
+name: Publicar página de Compras (solo Hosting)
+# Publica la carpeta web/ en Firebase Hosting del proyecto ferryplac-a7a18 (el de Turpialcut).
+# Solo toca el sitio de Compras: nunca reglas, datos, el sitio turpialcut ni la app Android.
+# Si el sitio no existe todavía, lo crea vacío primero.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmacion:
+        description: 'Escribe PUBLICAR_COMPRAS para autorizar'
+        required: true
+        type: string
+      sitio:
+        description: 'Nombre del sitio (queda como <nombre>.web.app)'
+        required: true
+        default: ferryplac-compras
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: publicar-compras-hosting
+  cancel-in-progress: false
+jobs:
+  publicar:
+    if: ${{ inputs.confirmacion == 'PUBLICAR_COMPRAS' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Revisar que la app no lleve datos del negocio
+        run: |
+          set -euo pipefail
+          python3 -I scripts/verificar_web.py web
+          for f in web/*.mjs; do node --check "$f"; done
+          SITIO='${{ inputs.sitio }}'
+          [[ "$SITIO" =~ ^[a-z][a-z0-9-]{3,28}[a-z0-9]$ ]] || { echo "::error::Nombre de sitio no válido: $SITIO"; exit 1; }
+          [[ "$SITIO" != turpialcut && "$SITIO" != ferryplac-a7a18 && "$SITIO" != ferryplac-online-001 ]] || { echo "::error::Ese sitio es de Turpial: no se toca"; exit 1; }
+          python3 - "$SITIO" <<'PY'
+          import json, sys
+          c = json.load(open('firebase.json'))
+          c['hosting']['site'] = sys.argv[1]
+          json.dump(c, open('firebase.json', 'w'), indent=2)
+          PY
+      - name: Credencial de Firebase (secreto del repositorio)
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18 }}
+      - name: Crear el sitio si no existe
+        run: |
+          set -euo pipefail
+          SITIO='${{ inputs.sitio }}'
+          npx --yes firebase-tools@14.10.1 hosting:sites:list --project ferryplac-a7a18 --non-interactive | tee "$RUNNER_TEMP/sitios.txt"
+          if grep -qw "$SITIO" "$RUNNER_TEMP/sitios.txt"; then
+            echo "El sitio $SITIO ya existe."
+          else
+            npx --yes firebase-tools@14.10.1 hosting:sites:create "$SITIO" --project ferryplac-a7a18 --non-interactive
+          fi
+      - name: Publicar solo el sitio de Compras
+        run: npx --yes firebase-tools@14.10.1 deploy --project ferryplac-a7a18 --only hosting --non-interactive
+      - name: Comprobar la página publicada
+        run: |
+          set -euo pipefail
+          B="https://${{ inputs.sitio }}.web.app"
+          curl --fail --silent --show-error --location "$B/" | grep -q 'Compras inteligentes'
+          curl --fail --silent --show-error --location "$B/app.html" | grep -q 'FP:DATOS:modelo'
+          curl --fail --silent --show-error --location "$B/nube-firebase.mjs" | grep -q 'ferryplac-a7a18'
+          echo "Publicado en $B"
+          echo "### Página publicada: $B" >> "$GITHUB_STEP_SUMMARY"

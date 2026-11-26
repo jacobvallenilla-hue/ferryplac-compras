@@ -1,0 +1,42 @@
+    // === FERRYPLAC COMPRAS: inicio (no editar a mano; lo agrega .github/workflows/publicar-reglas.yml) ===
+    // Solo para Compras. Pueden leer y guardar los miembros ACTIVOS del local que sean
+    // admin o tengan el permiso "venta" (igual que la vista de Ventas de Turpial).
+    function fpcMiembroRuta(org) { return /databases/$(database)/documents/organizaciones/$(org)/miembros/$(request.auth.uid); }
+    function fpcActivo(d) { let e = d.get('estado', ''); return d.get('activo', true) != false && (e == 'activo' || ((e == '' || e == null) && d.get('activo', false) == true)); }
+    function fpcVentas(d) { let ps = d.get('permisos', ''); return d.get('rol', '') == 'admin' || (ps is list && ps.hasAny(['venta'])) || (ps is string && ps.lower().matches('(^|.*,)[ ]*venta[ ]*(,.*|$)')); }
+    function fpcPuede(org) { return request.auth != null && exists(fpcMiembroRuta(org)) && fpcActivo(get(fpcMiembroRuta(org)).data) && fpcVentas(get(fpcMiembroRuta(org)).data); }
+    function fpcPor() { return request.resource.data.por == request.auth.token.get('email', ''); }
+
+    match /organizaciones/{org}/compras_estado/{clave} {
+      allow read: if fpcPuede(org);
+      allow delete: if fpcPuede(org);
+      allow create, update: if fpcPuede(org)
+        && clave.matches('^[A-Za-z0-9_]{1,40}$')
+        && request.resource.data.keys().hasOnly(['j', 'gz', 'act', 'por'])
+        && (request.resource.data.get('j', '') is string)
+        && request.resource.data.act == request.time
+        && fpcPor();
+    }
+    match /organizaciones/{org}/compras_datos/{nombre} {
+      allow read: if fpcPuede(org);
+      allow create, update: if fpcPuede(org)
+        && nombre in ['modelo', 'catp', 'qt', 'masisa', 'precios_turpial']
+        && request.resource.data.keys().hasOnly(['version', 'partes', 'bytes', 'corte', 'hash', 'n', 'subido', 'por'])
+        && request.resource.data.version is string && request.resource.data.version.size() <= 40
+        && request.resource.data.partes is int && request.resource.data.partes >= 1 && request.resource.data.partes <= 20
+        && request.resource.data.subido == request.time
+        && fpcPor();
+      allow delete: if false;
+      match /partes/{parte} {
+        allow read: if fpcPuede(org);
+        allow delete: if fpcPuede(org);
+        allow create: if fpcPuede(org)
+          && nombre in ['modelo', 'catp', 'qt', 'masisa', 'precios_turpial']
+          && request.resource.data.keys().hasOnly(['b', 'i', 'v'])
+          && request.resource.data.b is bytes
+          && request.resource.data.i is int && request.resource.data.i >= 0 && request.resource.data.i < 20
+          && parte == request.resource.data.v + '_' + string(request.resource.data.i);
+        allow update: if false;
+      }
+    }
+    // === FERRYPLAC COMPRAS: fin ===

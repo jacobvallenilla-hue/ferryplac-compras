@@ -1,0 +1,90 @@
+name: Publicar reglas de Compras en Firestore
+# Descarga las reglas VIGENTES de ferryplac-a7a18, les suma (o quita) solo el bloque
+# «FERRYPLAC COMPRAS» de reglas/compras.rules y publica. Las reglas de Turpial quedan
+# exactamente iguales (se comprueba antes de publicar). Guarda un respaldo de las
+# reglas anteriores como artefacto del flujo para poder volver atrás.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmacion:
+        description: 'Escribe PUBLICAR_REGLAS_COMPRAS para autorizar'
+        required: true
+        type: string
+      accion:
+        description: 'agregar = sumar o actualizar el bloque de Compras · quitar = sacarlo'
+        required: true
+        default: agregar
+        type: choice
+        options: [agregar, quitar]
+permissions:
+  contents: read
+concurrency:
+  group: publicar-reglas-compras
+  cancel-in-progress: false
+jobs:
+  reglas:
+    if: ${{ inputs.confirmacion == 'PUBLICAR_REGLAS_COMPRAS' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Credencial de Firebase (secreto del repositorio)
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18 }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Descargar reglas vigentes
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/reglas"; mkdir -p "$D"
+          TOKEN="$(gcloud auth print-access-token)"
+          curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" \
+            "https://firebaserules.googleapis.com/v1/projects/ferryplac-a7a18/releases/cloud.firestore" -o "$D/release.json"
+          RULESET="$(python3 -c "import json;r=json.load(open('$D/release.json'))['rulesetName'];assert r.startswith('projects/ferryplac-a7a18/rulesets/');print(r)")"
+          curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" "https://firebaserules.googleapis.com/v1/$RULESET" -o "$D/ruleset.json"
+          python3 - "$D" <<'PY'
+          import json, sys, pathlib, hashlib
+          d = pathlib.Path(sys.argv[1])
+          files = json.loads((d / 'ruleset.json').read_text())['source']['files']
+          if len(files) != 1:
+              raise SystemExit('Las reglas vigentes tienen más de un archivo: revisar a mano')
+          c = files[0]['content']
+          (d / 'VIGENTES.rules').write_text(c)
+          print('Reglas vigentes:', len(c), 'caracteres · sha256', hashlib.sha256(c.encode()).hexdigest())
+          PY
+      - name: Guardar respaldo de las reglas vigentes
+        uses: actions/upload-artifact@v4
+        with:
+          name: respaldo-reglas-antes-de-compras
+          path: ${{ runner.temp }}/reglas/VIGENTES.rules
+          retention-days: 90
+      - name: Sumar o quitar el bloque de Compras
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/reglas"
+          if [ '${{ inputs.accion }}' = quitar ]; then
+            python3 -I scripts/unir_reglas.py "$D/VIGENTES.rules" --quitar "$D/firestore.rules"
+          else
+            python3 -I scripts/unir_reglas.py "$D/VIGENTES.rules" reglas/compras.rules "$D/firestore.rules"
+          fi
+          if cmp -s "$D/VIGENTES.rules" "$D/firestore.rules"; then echo "Sin cambios: no se publica nada."; echo "SIN_CAMBIOS=1" >> "$GITHUB_ENV"; fi
+          diff -u "$D/VIGENTES.rules" "$D/firestore.rules" | head -80 || true
+          echo '{"firestore":{"rules":"firestore.rules"}}' > "$D/firebase.json"
+      - name: Publicar (Firebase compila las reglas; si hay un error no cambia nada)
+        if: ${{ env.SIN_CAMBIOS != '1' }}
+        working-directory: ${{ runner.temp }}/reglas
+        run: npx --yes firebase-tools@14.10.1 deploy --project ferryplac-a7a18 --only firestore:rules --non-interactive
+      - name: Comprobar que quedaron publicadas
+        if: ${{ env.SIN_CAMBIOS != '1' }}
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/reglas"
+          TOKEN="$(gcloud auth print-access-token)"
+          RULESET="$(curl --fail -s -H "Authorization: Bearer $TOKEN" https://firebaserules.googleapis.com/v1/projects/ferryplac-a7a18/releases/cloud.firestore | python3 -c 'import json,sys;print(json.load(sys.stdin)["rulesetName"])')"
+          curl --fail -s -H "Authorization: Bearer $TOKEN" "https://firebaserules.googleapis.com/v1/$RULESET" \
+            | python3 -c 'import json,sys;print(json.load(sys.stdin)["source"]["files"][0]["content"],end="")' > "$D/PUBLICADAS.rules"
+          cmp "$D/PUBLICADAS.rules" "$D/firestore.rules" && echo "Reglas publicadas correctamente."
+          echo "### Reglas de Compras: ${{ inputs.accion }} ✔ (respaldo en artefactos del flujo)" >> "$GITHUB_STEP_SUMMARY"
