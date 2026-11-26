@@ -47,6 +47,27 @@ jobs:
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18 }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Autorizar el dominio para entrar con Google (solo agrega, no quita nada)
+        run: |
+          set -euo pipefail
+          TOKEN="$(gcloud auth print-access-token)" DOMINIO="${{ inputs.sitio }}.web.app" python3 - <<'PY'
+          import json, os, urllib.request
+          url = 'https://identitytoolkit.googleapis.com/admin/v2/projects/ferryplac-a7a18/config'
+          h = {'Authorization': 'Bearer ' + os.environ['TOKEN'], 'x-goog-user-project': 'ferryplac-a7a18', 'Content-Type': 'application/json'}
+          cfg = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30))
+          dom = cfg.get('authorizedDomains', [])
+          print('Dominios autorizados:', dom)
+          d = os.environ['DOMINIO']
+          if d in dom:
+              print('Ya estaba autorizado:', d)
+          else:
+              body = json.dumps({'authorizedDomains': dom + [d]}).encode()
+              r = urllib.request.Request(url + '?updateMask=authorizedDomains', data=body, headers=h, method='PATCH')
+              nuevo = json.load(urllib.request.urlopen(r, timeout=30)).get('authorizedDomains', [])
+              assert d in nuevo and all(x in nuevo for x in dom), 'La lista de dominios no quedó como se esperaba'
+              print('Autorizado:', d)
+          PY
       - name: Crear el sitio si no existe
         run: |
           set -euo pipefail

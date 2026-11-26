@@ -5,6 +5,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
+  GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, Bytes, serverTimestamp,
@@ -54,6 +55,18 @@ export function conectar() {
   return {
     alCambiarSesion: fn => onAuthStateChanged(auth, fn),
     entrar: (c, p) => signInWithEmailAndPassword(auth, c, p),
+    // Igual que Turpialcut (web/auth/google-puente.mjs): ventana de Google; si el navegador
+    // la bloquea, se usa la página completa de Google y se vuelve aquí.
+    async entrarGoogle() {
+      const g = new GoogleAuthProvider();
+      g.setCustomParameters({ prompt: 'select_account' });
+      try { return await signInWithPopup(auth, g); }
+      catch (e) {
+        if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return signInWithRedirect(auth, g);
+        throw e;
+      }
+    },
+    resultadoGoogle: () => getRedirectResult(auth),
     olvide: c => sendPasswordResetEmail(auth, c),
     async salir() { await cache.limpiar(); await signOut(auth); },
 

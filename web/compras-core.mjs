@@ -140,6 +140,9 @@ export function crearPuente({ iframe, nube, avisar, demora = 700 }) {
 export function mensajeError(e) {
   const c = String((e && (e.code || e.message)) || e || '');
   if (/auth\/(invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login-credentials)/.test(c)) return 'Correo o contraseña incorrectos.';
+  if (/auth\/(popup-closed-by-user|cancelled-popup-request|user-cancelled)/.test(c)) return 'Se cerró la ventana de Google antes de terminar.';
+  if (/auth\/unauthorized-domain/.test(c)) return 'Google todavía no acepta esta dirección. Falta autorizar el dominio en Firebase (lo hace el flujo de publicación).';
+  if (/auth\/account-exists-with-different-credential/.test(c)) return 'Ese correo ya tiene otra forma de ingreso. Entra con correo y contraseña.';
   if (/auth\/too-many-requests/.test(c)) return 'Demasiados intentos. Espera unos minutos y vuelve a probar.';
   if (/auth\/network-request-failed|unavailable|Failed to fetch/i.test(c)) return 'Sin conexión a internet o Firebase no responde.';
   if (/REFERER|referer|API_KEY_HTTP_REFERRER_BLOCKED|requests-from-referer/i.test(c)) return 'La clave web de Firebase no acepta esta dirección. Hay que agregar la dirección de la página en Google Cloud (restricciones de la clave).';

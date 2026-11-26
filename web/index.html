@@ -25,6 +25,8 @@ button{font:inherit;cursor:pointer}
 .b{width:100%;margin-top:18px;padding:11px 14px;border:0;border-radius:9px;background:var(--pri);color:#fff;font-weight:600}
 .b:hover{background:var(--pri2)}.b:disabled{opacity:.6;cursor:default}
 .s{width:100%;margin-top:10px;padding:10px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);font-weight:500}
+.g{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:4px;font-weight:600}.g svg{width:18px;height:18px}
+.o{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:12px;margin:16px 0 0}.o::before,.o::after{content:"";flex:1;border-top:1px solid var(--line)}
 .link{background:none;border:0;color:var(--pri);padding:0;margin-top:14px;font-size:13px}
 .error{background:var(--critBg);color:var(--crit);border-radius:8px;padding:9px 11px;font-size:13px;margin-top:14px}
 .nota{font-size:12px;color:var(--mut);margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
@@ -101,7 +103,9 @@ function avisar(texto, { error = false, fijo = false } = {}) {
 /* ---------- ingreso ---------- */
 function verIngreso(error = '') {
   pantalla(`<h2>Ingresa con tu cuenta de Turpial</h2>
-    <p>Usa el mismo correo y contraseña de Turpialcut. Pueden entrar cuentas ${ROLES_TEXTO}.</p>
+    <p>Usa la misma cuenta de Turpialcut. Pueden entrar cuentas ${ROLES_TEXTO}.</p>
+    <button class="s g" id="bGoogle" type="button"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.4c-.5 2.9-2.1 5.3-4.6 7l7.2 5.6c4.2-3.9 7.1-9.6 7.1-16.6z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.2-5.6c-2 1.4-4.7 2.3-8.7 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>Entrar con Google</button>
+    <div class="o"><span>o con correo</span></div>
     <form id="fIngreso" novalidate>
       <label for="correo">Correo</label><input id="correo" type="email" autocomplete="username" required>
       <label for="clave">Contraseña</label><input id="clave" type="password" autocomplete="current-password" required>
@@ -118,6 +122,12 @@ function verIngreso(error = '') {
     $('#bEntrar').disabled = true; $('#bEntrar').textContent = 'Entrando…'; err('');
     try { await nube.entrar(c, p); }
     catch (e) { err(mensajeError(e)); $('#bEntrar').disabled = false; $('#bEntrar').textContent = 'Entrar'; }
+  });
+  $('#bGoogle').addEventListener('click', async () => {
+    $('#bGoogle').disabled = true; err('');
+    try { await nube.entrarGoogle(); }
+    catch (e) { err(mensajeError(e)); }
+    finally { const b = $('#bGoogle'); if (b) b.disabled = false; }
   });
   $('#bOlvide').addEventListener('click', async () => {
     const c = $('#correo').value.trim();
@@ -275,6 +285,7 @@ $('#mSalir').onclick = async () => {
 };
 
 /* ---------- sesión ---------- */
+if (nube.resultadoGoogle) nube.resultadoGoogle().catch(e => { if (!usuario) verIngreso(mensajeError(e)); });
 nube.alCambiarSesion(u => {
   usuario = u;
   local = null;
