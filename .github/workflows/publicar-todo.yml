@@ -1,0 +1,99 @@
+name: Publicar todo (reglas de Compras + página) al subir una solicitud
+# Se ejecuta al subir un archivo .github/publicar/solicitud-<fecha>.txt (así Claude puede publicar
+# cuando el dueño lo autoriza). Necesita el secreto FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18.
+#  1) suma a las reglas VIGENTES de Firestore SOLO el bloque «FERRYPLAC COMPRAS» (las de Turpial
+#     quedan idénticas, se comprueba antes de publicar; respaldo como artefacto);
+#  2) crea (si falta) y publica SOLO el sitio de Hosting ferryplac-compras.
+#  No toca turpialcut.web.app, ferryplac-a7a18.web.app, la app Android, datos ni main/integración.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/publicar/solicitud-*.txt']
+permissions:
+  contents: read
+concurrency:
+  group: publicar-ferryplac-compras
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SITIO: ferryplac-compras
+    steps:
+      - name: Traer la app de Compras
+        uses: actions/checkout@v4
+        with:
+          path: compras
+      - name: Verificar que exista el secreto
+        env:
+          S: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18 }}
+        run: test -n "$S" || { echo '::error::Falta el secreto FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18 en este repositorio'; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Revisar que la app no lleve datos del negocio
+        working-directory: compras
+        run: |
+          set -euo pipefail
+          python3 -I scripts/verificar_web.py web
+          for f in web/*.mjs; do node --check "$f"; done
+          node --test tests/*.test.mjs
+          python3 -c "import json;h=json.load(open('firebase.json'))['hosting'];assert h['site']=='ferryplac-compras' and h['public']=='web', h"
+      - name: Credencial de Firebase
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FERRYPLAC_A7A18 }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Descargar reglas vigentes y sumar el bloque de Compras
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/reglas"; mkdir -p "$D"
+          TOKEN="$(gcloud auth print-access-token)"
+          curl --fail -s -H "Authorization: Bearer $TOKEN" https://firebaserules.googleapis.com/v1/projects/ferryplac-a7a18/releases/cloud.firestore -o "$D/release.json"
+          RULESET="$(python3 -c "import json;r=json.load(open('$D/release.json'))['rulesetName'];assert r.startswith('projects/ferryplac-a7a18/rulesets/');print(r)")"
+          echo "Ruleset vigente: $RULESET"
+          curl --fail -s -H "Authorization: Bearer $TOKEN" "https://firebaserules.googleapis.com/v1/$RULESET" \
+            | python3 -c 'import json,sys;f=json.load(sys.stdin)["source"]["files"];assert len(f)==1;print(f[0]["content"],end="")' > "$D/VIGENTES.rules"
+          python3 -I compras/scripts/unir_reglas.py "$D/VIGENTES.rules" compras/reglas/compras.rules "$D/firestore.rules"
+          diff -u "$D/VIGENTES.rules" "$D/firestore.rules" | head -70 || true
+          echo '{"firestore":{"rules":"firestore.rules"}}' > "$D/firebase.json"
+          if cmp -s "$D/VIGENTES.rules" "$D/firestore.rules"; then echo "SIN_CAMBIO_REGLAS=1" >> "$GITHUB_ENV"; fi
+      - name: Respaldo de las reglas vigentes
+        uses: actions/upload-artifact@v4
+        with:
+          name: respaldo-reglas-antes-de-compras
+          path: ${{ runner.temp }}/reglas/VIGENTES.rules
+          retention-days: 90
+      - name: Publicar reglas (Firebase las compila; si hay error no cambia nada)
+        if: ${{ env.SIN_CAMBIO_REGLAS != '1' }}
+        working-directory: ${{ runner.temp }}/reglas
+        run: npx --yes firebase-tools@14.10.1 deploy --project ferryplac-a7a18 --only firestore:rules --non-interactive
+      - name: Comprobar reglas publicadas
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/reglas"
+          TOKEN="$(gcloud auth print-access-token)"
+          RULESET="$(curl --fail -s -H "Authorization: Bearer $TOKEN" https://firebaserules.googleapis.com/v1/projects/ferryplac-a7a18/releases/cloud.firestore | python3 -c 'import json,sys;print(json.load(sys.stdin)["rulesetName"])')"
+          curl --fail -s -H "Authorization: Bearer $TOKEN" "https://firebaserules.googleapis.com/v1/$RULESET" \
+            | python3 -c 'import json,sys;print(json.load(sys.stdin)["source"]["files"][0]["content"],end="")' > "$D/PUBLICADAS.rules"
+          cmp "$D/PUBLICADAS.rules" "$D/firestore.rules"
+          echo "Reglas OK ($RULESET)"
+      - name: Crear el sitio si no existe
+        run: |
+          set -euo pipefail
+          npx --yes firebase-tools@14.10.1 hosting:sites:list --project ferryplac-a7a18 --non-interactive | tee "$RUNNER_TEMP/sitios.txt"
+          if grep -qw "$SITIO" "$RUNNER_TEMP/sitios.txt"; then echo "El sitio ya existe."; else
+            npx --yes firebase-tools@14.10.1 hosting:sites:create "$SITIO" --project ferryplac-a7a18 --non-interactive; fi
+      - name: Publicar solo el sitio ferryplac-compras
+        working-directory: compras
+        run: npx --yes firebase-tools@14.10.1 deploy --project ferryplac-a7a18 --only hosting --non-interactive
+      - name: Comprobar la página
+        run: |
+          set -euo pipefail
+          B="https://$SITIO.web.app"
+          sleep 5
+          curl --fail -sL "$B/" | grep -q 'Compras inteligentes'
+          curl --fail -sL "$B/app.html" | grep -q 'FP:DATOS:modelo'
+          curl --fail -sL "$B/nube-firebase.mjs" | grep -q 'ferryplac-a7a18'
+          echo "### Publicado: $B" >> "$GITHUB_STEP_SUMMARY"
