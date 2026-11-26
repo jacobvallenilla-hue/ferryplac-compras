@@ -1,0 +1,2 @@
+Publicar ingreso con Google y autorizar ferryplac-compras.web.app en Firebase Auth
+Autorizado expresamente por el dueño: 2026-11-26 19:34
