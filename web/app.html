@@ -2937,9 +2937,13 @@ let MSEL = LS.get('fp2_msel', '');
 function mesElegir(ym) { MSEL = ym || ''; LS.set('fp2_msel', MSEL); const el = $('#mesDet'); if (el) el.innerHTML = MSEL ? mesDetalleHtml(MSEL) : ''; const s = $('#mesSel'); if (s) s.value = MSEL; if (MSEL && el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
 // Venta, costo y ganancia de un período, opcionalmente de un solo vendedor. El costo es el real del mes (MARGEN.xls) si está cargado.
 function aggVend(desde, hasta, vend) {
+  // Misma regla del Estado de resultados: solo los productos llevan costo; servicios (cortes, cantos) cuentan como venta sin costo de mercadería,
+  // y un costo mayor a 1,5 veces el precio de la línea se considera error de unidad y se limita al precio.
   const o = { v: 0, costo: 0, docs: 0, sinCosto: 0 };
   for (const d of ventaDocs()) { if (d.f < desde || d.f > hasta) continue; if (vend != null && (d.ven || '') !== vend) continue; const sg = d.t === 'NCV' ? -1 : 1, ym = d.f.slice(0, 7);
-    for (const l of d.lin) { const c = costoHist(l.sku, ym); o.v += sg * l.v; if (c > 0) o.costo += sg * c * l.q; else { o.costo += sg * l.v; o.sinCosto += sg * l.v; } }
+    for (const l of d.lin) { o.v += sg * l.v; if (tipoVenta(l.sku, l.d) !== 'prod') continue;
+      let c = costoHist(l.sku, ym); if (c > 0 && l.q > 0 && l.v > 0 && c > 1.5 * l.v / l.q) c = l.v / l.q;
+      if (c > 0) o.costo += sg * c * l.q; else o.sinCosto += sg * l.v; }
     if (sg > 0) o.docs++; }
   o.gan = o.v - o.costo; o.margen = o.v > 0 ? o.gan / o.v * 100 : null; o.ticket = o.docs ? o.v / o.docs : 0; return o;
 }
@@ -2954,13 +2958,13 @@ function mesDetalleHtml(ym) {
   const filas = vends.map(x => ({ n: x || '(sin vendedor)', ...aggVend(a, b, x) })).sort((p, q) => q.v - p.v);
   const kp = (t, x, y, f, nota) => `<div class="stat"><span>${t}</span><b>${f(x)}</b> ${varChip(varPct(x, y))}<div class="small mut">${parcial ? 'Mes anterior, mismos días' : 'Mes anterior'}: ${f(y)}${nota ? ' · ' + nota : ''}</div></div>`;
   return `<div class="card" style="margin-top:14px"><h3>Detalle de ${nom}${parcial ? ` <span class="mut small">· mes en curso, al ${M.corte}</span>` : ''} <span class="lnk small" style="margin-left:10px" onclick="mesElegir('')">Cerrar</span></h3>
-    <div class="kpis">${kp('Venta neta', T.v, P.v, mm)}${kp('Ganancia', T.gan, P.gan, mm, 'venta − costo')}<div class="stat"><span>Margen %</span><b>${pct(T.margen)}</b><div class="small mut">Mes anterior: ${pct(P.margen)}</div></div>${kp('Boletas y facturas', T.docs, P.docs, x => fmt(x))}${kp('Ticket promedio', T.ticket, P.ticket, money)}</div>
-    ${T.sinCosto > T.v * 0.02 ? `<div class="note">${mm(T.sinCosto)} de la venta no tiene costo conocido (servicios u ofertas) y se cuenta sin ganancia.</div>` : ''}
+    <div class="kpis">${kp('Venta neta', T.v, P.v, mm)}${kp('Ganancia bruta', T.gan, P.gan, mm, 'venta − costo de la mercadería')}<div class="stat"><span>Margen %</span><b>${pct(T.margen)}</b><div class="small mut">Mes anterior: ${pct(P.margen)}</div></div>${kp('Boletas y facturas', T.docs, P.docs, x => fmt(x))}${kp('Ticket promedio', T.ticket, P.ticket, money)}</div>
+    ${T.sinCosto > T.v * 0.02 ? `<div class="note">${mm(T.sinCosto)} de productos no tiene costo conocido y se cuenta sin costo (ganancia completa).</div>` : ''}
     <h3 style="margin-top:14px">Ventas por vendedor</h3>
     ${conVend ? `<div class="tw"><table><thead><tr><th>Vendedor</th><th class="n">Venta neta</th><th class="n">% de la venta</th><th class="n">Ganancia</th><th class="n">Margen %</th><th class="n">Documentos</th><th class="n">Ticket</th></tr></thead><tbody>${filas.map(r => `<tr><td><b>${esc(r.n)}</b></td><td class="n">${money(r.v)}</td><td class="n">${T.v > 0 ? pct(r.v / T.v * 100) : '—'}</td><td class="n">${money(r.gan)}</td><td class="n">${pct(r.margen)}</td><td class="n">${fmt(r.docs)}</td><td class="n">${money(r.ticket)}</td></tr>`).join('')}
       <tr><td><b>Total</b></td><td class="n"><b>${money(T.v)}</b></td><td class="n">100%</td><td class="n"><b>${money(T.gan)}</b></td><td class="n"><b>${pct(T.margen)}</b></td><td class="n"><b>${fmt(T.docs)}</b></td><td class="n">${money(T.ticket)}</td></tr></tbody></table></div>`
     : `<div class="note">Los datos cargados no traen el <b>vendedor</b> de cada documento. En Random, agrega la columna del vendedor (por ejemplo <b>NOKOFU</b> o <b>VENDEDOR</b>) al informe ENTRADA Y SALIDA, vuelve a cargarlo y aparecerá aquí.</div>`}
-    <p class="mut small" style="margin-bottom:0">La ganancia usa el costo real de cada mes si cargaste MARGEN.xls; si no, el PPP o costo de referencia. Las notas de crédito restan.</p></div>`;
+    <p class="mut small" style="margin-bottom:0">Ganancia bruta, igual que el Estado de resultados: usa el costo real de cada mes (MARGEN.xls) si está cargado, antes de fletes y gastos. Las notas de crédito restan.</p></div>`;
 }
 const dISO = d => d.toISOString().slice(0, 10);
 function mesRango(ym) { const [y, m] = ym.split('-').map(Number); return [ym + '-01', dISO(new Date(Date.UTC(y, m, 0)))]; }
