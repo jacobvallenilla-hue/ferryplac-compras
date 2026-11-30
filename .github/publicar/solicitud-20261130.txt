@@ -1,0 +1,1 @@
+Publicar web/app.html con el detalle por mes (venta, ganancia, margen y ventas por vendedor). Autorizado por el dueño el 30/11/2026.
