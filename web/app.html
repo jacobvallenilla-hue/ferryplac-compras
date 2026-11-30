@@ -736,7 +736,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const h = findHeader(rows, ['TIPO', 'NUM_DOC', 'CODIGO']);
     if (h < 0) throw new Error('No reconozco ENTRADA Y SALIDA: falta la fila con TIPO / NUM_DOC / CODIGO');
     const c = colIdx(rows[h]); const ocs = [], rec = {}, hist = {}, pv = {}, lastOC = {}, provHist = {};
-    const vDocs = [], vLin = [], vIdx = {}, vDesc = {}, vTp = {}, comp = [], grcL = {};  // documentos de venta (boletas, facturas, notas de crédito, guías, cotizaciones)
+    const vDocs = [], vLin = [], vIdx = {}, vDesc = {}, vTp = {}, comp = [], grcL = {};
+    const cVend = ['NOKOFU', 'NOKOFUDO', 'NOMBRE_VEN', 'VENDEDOR', 'NOKOFUN', 'NOMBRE_FUN', 'FUNCIONARIO'].find(k => c[k] != null);   // vendedor del documento, si el ERP lo exporta  // documentos de venta (boletas, facturas, notas de crédito, guías, cotizaciones)
     for (let i = h + 1; i < rows.length; i++) {
       const r = rows[i]; if (!r) continue;
       const tipo = str(r[c.TIPO]), sku = str(r[c.CODIGO]); if (!sku) continue;
@@ -747,7 +748,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       }
       if (['BLV', 'FCV', 'NCV', 'GDV', 'COV', 'NVV'].includes(tipo)) {
         const nd = strip0(r[c.NUM_DOC]), kd = tipo + nd; let di = vIdx[kd];
-        if (di == null) { di = vIdx[kd] = vDocs.length; vDocs.push([tipo, nd, iso(f), str(r[c.ENTIDAD]), str(r[c.NOKOEN])]); }
+        if (di == null) { di = vIdx[kd] = vDocs.length; vDocs.push([tipo, nd, iso(f), str(r[c.ENTIDAD]), str(r[c.NOKOEN]), cVend ? str(r[c[cVend]]) : '']); }
         const ds = str(r[c.DESCRIPCIO]); if (vDesc[sku] == null) vDesc[sku] = ds; const tp = str(r[c.TIPOPROD]); if (tp && tp !== 'FPN') vTp[sku] = tp;
         const ln = [di, sku, cant, Math.round(num(r[c.VANELI]))]; if (ds !== vDesc[sku]) ln.push(ds); vLin.push(ln);
       }
@@ -1842,7 +1843,7 @@ let VX = null;
 function ventasIdx() {
   if (VX && VX.M === M) return VX;
   const v = M.ventas || { docs: [], lin: [], desc: {} };
-  const docs = v.docs.map((d, i) => ({ i, t: d[0], n: d[1], f: d[2], rut: d[3], cli: d[4], lin: [], neto: 0 }));
+  const docs = v.docs.map((d, i) => ({ i, t: d[0], n: d[1], f: d[2], rut: d[3], cli: d[4], ven: d[5] || '', lin: [], neto: 0 }));
   for (const l of v.lin) { const d = docs[l[0]]; d.lin.push({ sku: l[1], q: l[2], v: l[3], d: l[4] || (v.desc || {})[l[1]] || (M.skus[l[1]] || {}).n || '' }); d.neto += l[3]; }
   const cli = {}, bySku = {};
   for (const d of docs) {
@@ -2931,6 +2932,36 @@ function agg(desde, hasta, f) { // ventas netas entre fechas (boletas + facturas
     if (hit && sg > 0) o.docs++; }
   o.ticket = o.docs ? o.v / o.docs : 0; o.margen = o.v > 0 ? (o.v - o.costo) / o.v * 100 : null; o.gan = o.v - o.costo; return o;
 }
+/* ---------- Detalle de un mes: ganancia, margen y ventas por vendedor ---------- */
+let MSEL = LS.get('fp2_msel', '');
+function mesElegir(ym) { MSEL = ym || ''; LS.set('fp2_msel', MSEL); const el = $('#mesDet'); if (el) el.innerHTML = MSEL ? mesDetalleHtml(MSEL) : ''; const s = $('#mesSel'); if (s) s.value = MSEL; if (MSEL && el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+// Venta, costo y ganancia de un período, opcionalmente de un solo vendedor. El costo es el real del mes (MARGEN.xls) si está cargado.
+function aggVend(desde, hasta, vend) {
+  const o = { v: 0, costo: 0, docs: 0, sinCosto: 0 };
+  for (const d of ventaDocs()) { if (d.f < desde || d.f > hasta) continue; if (vend != null && (d.ven || '') !== vend) continue; const sg = d.t === 'NCV' ? -1 : 1, ym = d.f.slice(0, 7);
+    for (const l of d.lin) { const c = costoHist(l.sku, ym); o.v += sg * l.v; if (c > 0) o.costo += sg * c * l.q; else { o.costo += sg * l.v; o.sinCosto += sg * l.v; } }
+    if (sg > 0) o.docs++; }
+  o.gan = o.v - o.costo; o.margen = o.v > 0 ? o.gan / o.v * 100 : null; o.ticket = o.docs ? o.v / o.docs : 0; return o;
+}
+function mesDetalleHtml(ym) {
+  const V = ventasIdx(); if (!V.docs.length) return '';
+  let [a, b] = mesRango(ym); if (b > M.corte) b = M.corte; const parcial = mesRango(ym)[1] > M.corte;
+  const pm = mesAnt(ym, 1), dia = parcial ? M.corte.slice(8) : null; const [pa, pb0] = mesRango(pm), pb = dia ? pm + '-' + dia : pb0;
+  const T = aggVend(a, b), P = aggVend(pa, pb);
+  const nom = `${MESN[+ym.slice(5) - 1]} ${ym.slice(0, 4)}`;
+  const vends = [...new Set(ventaDocs().filter(d => d.f >= a && d.f <= b).map(d => d.ven || ''))];
+  const conVend = vends.some(x => x);
+  const filas = vends.map(x => ({ n: x || '(sin vendedor)', ...aggVend(a, b, x) })).sort((p, q) => q.v - p.v);
+  const kp = (t, x, y, f, nota) => `<div class="stat"><span>${t}</span><b>${f(x)}</b> ${varChip(varPct(x, y))}<div class="small mut">${parcial ? 'Mes anterior, mismos días' : 'Mes anterior'}: ${f(y)}${nota ? ' · ' + nota : ''}</div></div>`;
+  return `<div class="card" style="margin-top:14px"><h3>Detalle de ${nom}${parcial ? ` <span class="mut small">· mes en curso, al ${M.corte}</span>` : ''} <span class="lnk small" style="margin-left:10px" onclick="mesElegir('')">Cerrar</span></h3>
+    <div class="kpis">${kp('Venta neta', T.v, P.v, mm)}${kp('Ganancia', T.gan, P.gan, mm, 'venta − costo')}<div class="stat"><span>Margen %</span><b>${pct(T.margen)}</b><div class="small mut">Mes anterior: ${pct(P.margen)}</div></div>${kp('Boletas y facturas', T.docs, P.docs, x => fmt(x))}${kp('Ticket promedio', T.ticket, P.ticket, money)}</div>
+    ${T.sinCosto > T.v * 0.02 ? `<div class="note">${mm(T.sinCosto)} de la venta no tiene costo conocido (servicios u ofertas) y se cuenta sin ganancia.</div>` : ''}
+    <h3 style="margin-top:14px">Ventas por vendedor</h3>
+    ${conVend ? `<div class="tw"><table><thead><tr><th>Vendedor</th><th class="n">Venta neta</th><th class="n">% de la venta</th><th class="n">Ganancia</th><th class="n">Margen %</th><th class="n">Documentos</th><th class="n">Ticket</th></tr></thead><tbody>${filas.map(r => `<tr><td><b>${esc(r.n)}</b></td><td class="n">${money(r.v)}</td><td class="n">${T.v > 0 ? pct(r.v / T.v * 100) : '—'}</td><td class="n">${money(r.gan)}</td><td class="n">${pct(r.margen)}</td><td class="n">${fmt(r.docs)}</td><td class="n">${money(r.ticket)}</td></tr>`).join('')}
+      <tr><td><b>Total</b></td><td class="n"><b>${money(T.v)}</b></td><td class="n">100%</td><td class="n"><b>${money(T.gan)}</b></td><td class="n"><b>${pct(T.margen)}</b></td><td class="n"><b>${fmt(T.docs)}</b></td><td class="n">${money(T.ticket)}</td></tr></tbody></table></div>`
+    : `<div class="note">Los datos cargados no traen el <b>vendedor</b> de cada documento. En Random, agrega la columna del vendedor (por ejemplo <b>NOKOFU</b> o <b>VENDEDOR</b>) al informe ENTRADA Y SALIDA, vuelve a cargarlo y aparecerá aquí.</div>`}
+    <p class="mut small" style="margin-bottom:0">La ganancia usa el costo real de cada mes si cargaste MARGEN.xls; si no, el PPP o costo de referencia. Las notas de crédito restan.</p></div>`;
+}
 const dISO = d => d.toISOString().slice(0, 10);
 function mesRango(ym) { const [y, m] = ym.split('-').map(Number); return [ym + '-01', dISO(new Date(Date.UTC(y, m, 0)))]; }
 function mesAnt(ym, n) { const [y, m] = ym.split('-').map(Number); return dISO(new Date(Date.UTC(y, m - 1 - n, 1))).slice(0, 7); }
@@ -2943,13 +2974,14 @@ function vPanel() {
     cmp = `<div class="card"><h3>Ventas del mes al día ${+dia} · contra los mismos días del mes anterior</h3><div class="grid3">${[['Venta neta', mm(a.v), varPct(a.v, b.v), mm(b.v)], ['Documentos', fmt(a.docs), varPct(a.docs, b.docs), fmt(b.docs)], ['Ticket promedio', money(a.ticket), varPct(a.ticket, b.ticket), money(b.ticket)]].map(([t, x, v, y]) => `<div class="stat"><span>${t}</span><b>${x}</b> ${varChip(v)}<div class="small mut">antes ${y}</div></div>`).join('')}</div><p style="margin-bottom:0"><button class="s" onclick="go('comp')">Abrir comparador de ventas</button></p></div>`; }
   const sem = ['CRÍTICO', 'NORMAL', 'PREVENTIVO'].map(s => [s, RES.sug.filter(r => r.sem === s)]);
   const top = RES.sug.filter(r => r.sem === 'CRÍTICO').sort((a, b) => b.dm * b.p - a.dm * a.p).slice(0, 8);
-  $('#view').innerHTML = `${cmp}<div class="grid2" style="gap:14px"><div class="card" style="margin:0"><h3>Venta neta por mes</h3><div style="height:230px"><canvas id="chPan"></canvas></div></div>
+  $('#view').innerHTML = `${cmp}<div class="grid2" style="gap:14px"><div class="card" style="margin:0"><h3>Venta neta por mes</h3><div class="filters" style="margin:0 0 6px"><select id="mesSel" onchange="mesElegir(this.value)"><option value="">Elegir un mes para ver el detalle…</option>${(M.months || []).map(m => m.k).slice().reverse().map(k => `<option value="${k}" ${MSEL === k ? 'selected' : ''}>${MESN[+k.slice(5) - 1]} ${k.slice(0, 4)}</option>`).join('')}</select><span class="mut small">o toca una barra</span></div><div style="height:230px"><canvas id="chPan"></canvas></div></div>
    <div class="card" style="margin:0"><h3>Semáforo de compra</h3>${sem.map(([s, l]) => `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);cursor:pointer" onclick="FP_.sem='${s}';LS.set('fp2_f',FP_);go('pedir')"><span class="chip ${s}">${s}</span><b>${l.length} productos</b><span class="sp"></span>${mm(l.reduce((a, r) => a + (+q(r, 'req') + +q(r, 'ocn')) * r.p, 0))}</div>`).join('')}
     <div style="display:flex;gap:8px;align-items:center;padding:7px 0;cursor:pointer" onclick="go('prov')"><span class="chip PREVENTIVO">🏷️ Proveedor por revisar</span><b>${RES.inf.filter(r => !r.inf.estado).length}</b><span class="sp"></span><span class="mut">${RES.rows.filter(r => r.varAlerta).length} con variante en stock</span></div></div></div>
+   <div id="mesDet">${MSEL ? mesDetalleHtml(MSEL) : ''}</div>
    <div class="card" style="margin-top:14px"><h3>Críticos de mayor venta</h3><div class="tw"><table><thead><tr><th>Código</th><th>Descripción</th><th>Proveedor</th><th class="n">Stock</th><th class="n">Demanda mes</th><th class="n">Pedir por Req</th><th class="n">OC nueva</th><th>Variante</th></tr></thead><tbody>${top.map(r => `<tr><td>${skuCell(r)}</td><td>${prodCell(r)}</td><td>${esc(r.m)}</td><td class="n">${fmt(r.s, 1)}</td><td class="n">${fmt(r.dm, 1)}</td><td class="n">${fmt(r.req)}</td><td class="n">${fmt(r.ocn)}</td><td>${r.varAlerta ? `<span class="chip NORMAL">⚠️ ${r.vars.length}</span>` : ''}</td></tr>`).join('')}</tbody></table></div></div>
    <div class="card"><h3>Fuentes de datos</h3>${fuentesHtml()}<p style="margin-bottom:0"><button class="s" onclick="go('cargar')">Ir al centro de carga</button></p></div>`;
   if (hay && window.Chart) { const ms = (M.months || []).map(m => m.k); const data = ms.map(k => { const [a, b] = mesRango(k); return agg(a, b > M.corte ? M.corte : b).v; }); const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim(); CH.pan && CH.pan.destroy();
-    CH.pan = new Chart($('#chPan'), { type: 'bar', data: { labels: ms.map(k => MESN[+k.slice(5) - 1] + ' ' + k.slice(2, 4)), datasets: [{ label: 'Venta neta', data, backgroundColor: ms.map(k => k === ymC ? '#93c5fd' : '#2563eb') }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => mm(c.raw) } } }, scales: { x: { ticks: { color: ink } }, y: { ticks: { color: ink, callback: v => mm(v) } } } } }); }
+    CH.pan = new Chart($('#chPan'), { type: 'bar', data: { labels: ms.map(k => MESN[+k.slice(5) - 1] + ' ' + k.slice(2, 4)), datasets: [{ label: 'Venta neta', data, backgroundColor: ms.map(k => k === ymC ? '#93c5fd' : '#2563eb') }] }, options: { maintainAspectRatio: false, onClick: (e, els) => { if (els && els.length) mesElegir(ms[els[0].index]); }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => mm(c.raw) } } }, scales: { x: { ticks: { color: ink } }, y: { ticks: { color: ink, callback: v => mm(v) } } } } }); }
 }
 function fuentesHtml() {
   const S = LS.get('fp2_src', {}); const base = M === EMB;
