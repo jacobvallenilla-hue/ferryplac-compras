@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  comprimir, descomprimir, partir, unir, armarDocumento, extraerDatosDeHtml, miembroConAcceso, MARCA, BLOQUES,
+  comprimir, descomprimir, partir, unir, armarDocumento, extraerDatosDeHtml, extraerFerias, unirFerias, miembroConAcceso, MARCA, BLOQUES,
 } from '../web/compras-core.mjs';
 
 const shell = readFileSync(new URL('../web/app.html', import.meta.url), 'utf8');
@@ -49,4 +49,21 @@ test('permisos como Turpial (admin o permiso venta, activo)', () => {
   assert.equal(miembroConAcceso({ rol: 'admin', estado: 'pendiente', activo: true }), false);
   assert.equal(miembroConAcceso({ rol: 'admin', activo: false, estado: 'activo' }), false);
   assert.equal(miembroConAcceso(null), false);
+});
+
+test('la app publicada no trae compromisos de feria', () => {
+  assert.equal(extraerFerias(shell), null);
+  assert.match(shell, /^const FERIA_EMB = \{\};/m);
+  assert.match(shell, /fp2_ferias\)\$\//);   // las ferias se comparten en la nube
+});
+
+test('extraer ferias de un HTML completo y unirlas con las compartidas', () => {
+  const html = 'x\nconst FERIA_EMB = {"ago-2026":{"nombre":"Feria agosto 2026","R":[{"prov":"A","monto":1}]},"mal":{"R":"no"}};\ny';
+  const f = extraerFerias(html);
+  assert.deepEqual(Object.keys(f), ['ago-2026']);
+  const u = unirFerias({ 'mar-2026': { nombre: 'Feria marzo', R: [] }, 'ago-2026': { nombre: 'vieja', R: [] } }, f);
+  assert.deepEqual(Object.keys(u).sort(), ['ago-2026', 'mar-2026']);
+  assert.equal(u['ago-2026'].nombre, 'Feria agosto 2026');
+  assert.deepEqual(unirFerias(undefined, f), f);
+  assert.equal(extraerFerias('const FERIA_EMB = {};'), null);
 });

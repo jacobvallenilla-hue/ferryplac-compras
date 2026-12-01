@@ -49,7 +49,29 @@ export function extraerDatosDeHtml(html) {
   }
   if (!datos.modelo) throw new Error('El archivo no trae datos del ERP (es la versión sin datos).');
   const corte = (() => { try { return JSON.parse(datos.modelo).corte || ''; } catch { return ''; } })();
-  return { datos, corte };
+  return { datos, corte, ferias: extraerFerias(html) };
+}
+
+// Compromisos de feria que el HTML trae escritos en el código (const FERIA_EMB = {...};).
+// En la nube no van en la app pública: se guardan en compras_estado/fp2_ferias.
+export function extraerFerias(html) {
+  const m = html.match(/^const FERIA_EMB = (.*);[ \t]*$/m);
+  if (!m) return null;
+  let f;
+  try { f = JSON.parse(m[1]); } catch { return null; }
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
+  const limpio = {};
+  for (const [k, v] of Object.entries(f)) {
+    if (/^[A-Za-z0-9_-]{1,40}$/.test(k) && v && typeof v === 'object' && Array.isArray(v.R)) limpio[k] = v;
+  }
+  return Object.keys(limpio).length ? limpio : null;
+}
+
+// Suma las ferias del HTML a las compartidas: la misma feria se reemplaza por la del HTML,
+// las demás (cargadas a mano con el PDF) se mantienen.
+export function unirFerias(compartidas, delHtml) {
+  const base = compartidas && typeof compartidas === 'object' && !Array.isArray(compartidas) ? compartidas : {};
+  return Object.assign({}, base, delHtml || {});
 }
 
 /* ---------- armar la app ---------- */

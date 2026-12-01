@@ -15,6 +15,9 @@ for sid in ["model", "catpdata", "qtdata", "masisaTpl"]:
     m = re.search(r'<script id="%s"[^>]*>(.*?)</script>' % sid, app, re.S)
     if not m or not m.group(1).strip().startswith("/*FP:DATOS:"):
         errores.append(f"app.html: el bloque {sid} trae datos; prepárala con scripts/preparar_app.py")
+for m in re.finditer(r"^const FERIA_EMB = (.*?);", app, re.M):
+    if m.group(1).strip() != "{}":
+        errores.append("app.html: trae compromisos de feria dentro (FERIA_EMB); prepárala con scripts/preparar_app.py")
 if "window.__NUBE__" not in app:
     errores.append("app.html: no tiene el modo nube")
 if len(app.encode()) > 8_000_000:

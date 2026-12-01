@@ -34,6 +34,16 @@ def separar(html: str):
         html = patron.sub(lambda m: m.group(1) + MARCA % nombre + m.group(3), html, count=1)
     if "window.__NUBE__" not in html:
         raise SystemExit("Este HTML no tiene el modo nube (window.__NUBE__): no sirve para la página compartida")
+    # Compromisos de feria escritos en el código (proveedores, montos, condiciones): no van en
+    # la app pública. En la nube se guardan en compras_estado/fp2_ferias (solo cuentas autorizadas).
+    feria = re.compile(r'^const FERIA_EMB = (.*);[ \t]*$', re.M)
+    encontrados = feria.findall(html)
+    if len(encontrados) > 1:
+        raise SystemExit(f"Se esperaba a lo más una línea «const FERIA_EMB = …;» y hay {len(encontrados)}")
+    if encontrados:
+        json.loads(encontrados[0])  # debe ser JSON válido
+        datos["ferias"] = encontrados[0].strip()
+        html = feria.sub(lambda m: "const FERIA_EMB = {};  /*FP:SIN_FERIAS: en la nube van en compras_estado/fp2_ferias*/", html, count=1)
     return html, datos
 
 

@@ -66,7 +66,7 @@ select{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);ba
 
 <script type="module">
 import {
-  armarDocumento, extraerDatosDeHtml, crearPuente, miembroConAcceso, mensajeError, BLOQUES, ROLES_TEXTO,
+  armarDocumento, extraerDatosDeHtml, unirFerias, crearPuente, miembroConAcceso, mensajeError, BLOQUES, ROLES_TEXTO,
 } from './compras-core.mjs';
 
 const $ = s => document.querySelector(s);
@@ -247,7 +247,8 @@ $('#archivo').addEventListener('change', async () => {
   let res;
   try { res = extraerDatosDeHtml(await f.text()); }
   catch (e) { avisar(mensajeError(e), { error: true }); if ($('#app').style.display === 'none') verError(mensajeError(e)); return; }
-  const lista = Object.keys(res.datos).map(n => NOMBRES[n]).join(', ');
+  const nFer = res.ferias ? Object.keys(res.ferias).length : 0;
+  const lista = [...Object.keys(res.datos).map(n => NOMBRES[n]), ...(nFer ? [`compromisos de feria (${Object.values(res.ferias).map(x => x.nombre || '').filter(Boolean).join(', ') || nFer})`] : [])].join(', ');
   if (!confirm(`¿Subir los datos de «${f.name}» (corte ${res.corte || '—'})?\n\nIncluye: ${lista}.\nReemplaza los datos compartidos que ven todos los equipos. Lo guardado a mano (borradores, cotizaciones, parámetros) no se toca.`)) {
     if ($('#app').style.display === 'none') abrir();
     return;
@@ -259,6 +260,11 @@ $('#archivo').addEventListener('change', async () => {
     for (let i = 0; i < nombres.length; i++) {
       cargando(`Subiendo ${NOMBRES[nombres[i]]}…`, i / nombres.length);
       await nl.guardarDato(nombres[i], res.datos[nombres[i]], { corte: res.corte });
+    }
+    if (nFer) {
+      cargando('Subiendo compromisos de feria…', 1);
+      const kv = await nl.leerEstado();
+      await nl.guardarKv('fp2_ferias', unirFerias(kv.fp2_ferias, res.ferias));
     }
     cargando('Listo. Abriendo la app…', 1);
     avisar('Datos subidos: los demás equipos los verán al abrir la app');
